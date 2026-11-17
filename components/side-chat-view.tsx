@@ -1,7 +1,7 @@
-// The fixed "Side chat" viewer tab: the same compact ThreadChat the bundled
-// plugin shows, plus a header with the move-to-thread-list menu. Its
-// session-only target picks which fork to show; the tab itself never closes,
-// so a side chat stays reachable even after its original tab was closed.
+// The "Side chat" viewer tab: the same compact ThreadChat the bundled plugin
+// shows, plus a header with the move-to-thread-list menu. Every open is an
+// action tab carrying the fork in its params, so a chat closed long ago
+// reopens from the list exactly as it was.
 import { useCallback, useState } from "react";
 import {
   experimental_useAppPanel,
