@@ -1,21 +1,32 @@
-Keep a todo list beside the work it belongs to, in the sidebar and in
-your agent threads.
+Side chats that never get lost.
+
+BB's side chats reply to one message of a thread and live in a side panel tab.
+When that tab closes, there is no way back to the chat. Side Chat Keeper lists
+them again — per thread, per message, and across every project — and moves them
+between the side panel and the main thread list.
 
 ## What you get
 
-- An **Example todos** page in the left sidebar that adds, completes, and
-  removes todos.
-- A `bb side-chat-keeper` command that does the same from a terminal.
-- Live updates, so a change made in one place reaches every open page at once.
+- A **Side chats** tab in each thread's side panel, grouped by the message each
+  chat replies to, with archived chats tucked away and a New button for a chat
+  from the thread tip.
+- A chip beside messages that have side chats, listing every chat on that
+  message.
+- **Move to thread list** as a standalone thread or as a child of the source
+  thread, by button or drag and drop, with Undo — and **Return to side panel**
+  in both directions.
+- A **Side chats** page in the sidebar with search, a project filter, archived
+  chats, and a count on the rail icon.
+- Thread menus that show how many side chats a thread has and let a promoted
+  chat jump to its source or back to the panel.
+- A `bb side-chat-keeper` command and a bundled skill, so agents can list and
+  move side chats too.
 
 ## How it works
 
-The todos live in this plugin's own storage on the BB server, one list per
-installation. Nothing leaves the machine, and the plugin needs no account, API
-key, or external service.
-
-## For agents
-
-The bundled skill tells an agent to read the list with `bb side-chat-keeper list`, add
-one todo at a time with `bb side-chat-keeper add`, and close finished work with
-`bb side-chat-keeper done`.
+The plugin reads the hidden fork threads the bundled side-chat plugin creates,
+resolves the message each one replies to from the seed text it was created with,
+and caches that in its own storage. Moving a chat flips the thread's visibility
+and parent — nothing in BB itself is patched, and the connection to the source
+thread stays intact: archiving the source archives its side chats, and a
+promoted chat keeps its place in the project it came from.

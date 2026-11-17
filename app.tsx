@@ -1,198 +1,218 @@
-// bb-plugin-side-chat-keeper — a BB plugin frontend entry.
+// bb-plugin-side-chat-keeper — frontend entry.
 //
-// Compiled by `bb plugin build` into dist/app.js + dist/app.css. React and
-// @get-bb/plugin-sdk/app are provided by the BB app at load time (never bundled),
-// so this file must be loaded by BB, not imported directly.
-//
-// The components under components/ui/ are YOURS: vendored source (shadcn
-// model), edit freely. Add more from the BB registry with
-// `npx shadcn add @bb/<name>` (see components.json) — dropdowns, tables,
-// the full shadcn set, version-matched to this BB install. Run
-// `npm install` once before `bb plugin build`.
-import { useCallback, useEffect, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
-import { definePluginApp, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
-import type { rpcContract, Todo } from "./server";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
+// Surfaces:
+// - a "Side chats" list tab in each thread's side panel and an action tab that
+//   reopens any one side chat (the list brings closed chats back),
+// - a chip beside messages that have side chats,
+// - thread-menu actions and a row badge for promoted side chats,
+// - a global Side chats page with its own sidebar list.
+import {
+  definePluginApp,
+  experimental_THREAD_ACTION_GROUPS,
+  useRpc,
+  type ExperimentalThreadTabProps,
+  type ExperimentalThreadRowMetadataDataInput,
+  type ExperimentalThreadRowMetadataProps,
+  type PluginCommandContext,
+  type PluginThreadActionDataInput,
+} from "@get-bb/plugin-sdk/app";
+import { toast } from "sonner";
+import type { rpcContract, SideChatFacts } from "./rpc-contract";
 import { Icon } from "@/components/ui/icon";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import {
+  navigationRef,
+  openListTab,
+  OpenQueueOverlay,
+  requestOpen,
+  useHasSideChats,
+  useSideChatFacts,
+} from "@/lib/side-chats";
+import { SideChatsPanel } from "@/components/side-chats-panel";
+import { SideChatView } from "@/components/side-chat-view";
+import { MessageChip } from "@/components/message-chip";
+import {
+  SideChatsPage,
+  SideChatsSidebar,
+} from "@/components/side-chats-page";
 
-/** The todo list, kept current by the server's "todos-changed" signal. */
-function useTodos() {
+function useListTabVisible({ threadId }: ExperimentalThreadTabProps): boolean {
+  return useHasSideChats(threadId);
+}
+
+interface FactsData {
+  facts: Record<string, SideChatFacts> | undefined;
+  rpc: ReturnType<typeof useRpc<typeof rpcContract>>;
+}
+
+function useFactsData({ threadIds }: PluginThreadActionDataInput): FactsData {
+  const { data } = useSideChatFacts(threadIds);
   const rpc = useRpc<typeof rpcContract>();
-  const [todos, setTodos] = useState<Todo[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const report = useCallback((cause: unknown) => {
-    setError(cause instanceof Error ? cause.message : String(cause));
-  }, []);
-  const refetch = useCallback(() => {
-    rpc.call("todos_list").then((result) => {
-      setTodos(result.todos);
-      setError(null);
-    }, report);
-  }, [rpc, report]);
-  useEffect(() => {
-    refetch();
-  }, [refetch]);
-  // server.ts publishes after every write — from this page, another window,
-  // or `bb side-chat-keeper add` run by an agent — so the list never goes stale.
-  useRealtime("todos-changed", refetch);
-  return { rpc, todos, error, report, refetch };
+  return { facts: data, rpc };
 }
 
-function TodoRow({
-  todo,
-  onToggle,
-  onRemove,
-}: {
-  todo: Todo;
-  onToggle: (done: boolean) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <li className="flex items-center gap-3 py-2.5 text-sm">
-      <Checkbox
-        checked={todo.done}
-        onCheckedChange={(checked) => onToggle(checked === true)}
-        aria-label={`Mark "${todo.title}" ${todo.done ? "not done" : "done"}`}
-      />
-      <span
-        className={cn(
-          "min-w-0 flex-1 truncate",
-          todo.done && "text-muted-foreground line-through",
-        )}
-      >
-        {todo.title}
-      </span>
-      <span className="hidden font-mono text-xs text-muted-foreground sm:inline">
-        {todo.id}
-      </span>
-      <Button
-        variant="ghost"
-        size="icon"
-        className="size-7 text-muted-foreground hover:text-foreground"
-        aria-label={`Remove "${todo.title}"`}
-        onClick={onRemove}
-      >
-        <Icon name="Trash2" className="size-4" />
-      </Button>
-    </li>
-  );
+function useRowFacts({ threads }: ExperimentalThreadRowMetadataDataInput) {
+  return useSideChatFacts(threads.map((thread) => thread.id)).data;
 }
 
-/** The dashed box BB's own list pages use for loading and empty states. */
-function EmptyState({ children }: { children: ReactNode }) {
+function PromotedBadge({
+  thread,
+  data,
+}: ExperimentalThreadRowMetadataProps<Record<string, SideChatFacts> | undefined>) {
+  if (data?.[thread.id]?.promoted !== true) return null;
   return (
-    <div
-      role="status"
-      className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground"
+    <span
+      title="Side chat moved into the thread list"
+      className="inline-flex items-center gap-0.5 text-primary"
     >
-      {children}
-    </div>
+      <Icon name="SideChat" className="size-3" />
+      SC
+    </span>
   );
 }
 
-// Tailwind classes compile against the host theme's live CSS variables —
-// derive colors from the theme tokens, never hardcoded grays. The frame
-// (scrolling page, centered column) matches BB's own nav-panel pages.
-function TodosPage() {
-  const { rpc, todos, error, report, refetch } = useTodos();
-  const [title, setTitle] = useState("");
-  const [pending, setPending] = useState(false);
-  const add = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const next = title.trim();
-    if (next === "" || pending) return;
-    setPending(true);
-    try {
-      await rpc.call("todos_add", { title: next });
-      setTitle("");
-      refetch();
-    } catch (cause) {
-      report(cause);
-    } finally {
-      setPending(false);
-    }
-  };
-  const doneCount = todos?.filter((todo) => todo.done).length ?? 0;
-  return (
-    <div className="h-full min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto box-border w-full max-w-3xl px-4 pb-4 pt-3 md:px-5 md:pt-4">
-        <p className="text-sm text-muted-foreground">
-          Agents keep this list with <code>bb side-chat-keeper</code>; the skill in{" "}
-          <code>skills/example-todos</code> tells them how.
-        </p>
-        <form onSubmit={add} className="mt-4 flex items-center gap-2">
-          <Input
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder="What needs doing?"
-            aria-label="New todo"
-          />
-          <Button type="submit" disabled={pending || title.trim() === ""}>
-            <Icon name="Plus" className="size-4" />
-            Add
-          </Button>
-        </form>
-        {error === null ? null : (
-          <p role="alert" className="mt-3 text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <div className="mt-4">
-          {todos === null ? (
-            <EmptyState>Loading todos…</EmptyState>
-          ) : todos.length === 0 ? (
-            <EmptyState>
-              Nothing to do. Add one above, or run{" "}
-              <code>bb side-chat-keeper add "Ship it"</code>.
-            </EmptyState>
-          ) : (
-            <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card px-4">
-              {todos.map((todo) => (
-                <TodoRow
-                  key={todo.id}
-                  todo={todo}
-                  onToggle={(done) => {
-                    rpc
-                      .call("todos_set_done", { id: todo.id, done })
-                      .then(refetch, report);
-                  }}
-                  onRemove={() => {
-                    rpc
-                      .call("todos_remove", { id: todo.id })
-                      .then(refetch, report);
-                  }}
-                />
-              ))}
-            </ul>
-          )}
-        </div>
-        {todos !== null && todos.length > 0 ? (
-          <p className="mt-2 text-xs text-muted-foreground">
-            {doneCount} of {todos.length} done
-          </p>
-        ) : null}
-      </div>
-    </div>
-  );
+function ShowSideChatsCommand({ threadId, experimental_panel }: PluginCommandContext) {
+  if (threadId !== null && openListTab(experimental_panel)) return;
+  navigationRef.current?.toPluginPanel("side-chats");
 }
 
-// The default export must be definePluginApp(...); BB interprets it after
-// loading the bundle. navPanel adds a page to the left sidebar; register
-// other UI under app.slots and composer actions, plus-menu rows, banners, or
-// rich-text rules with app.composer.customize(...) (see the bb guide's
-// plugins chapter).
 export default definePluginApp((app) => {
+  app.slots.experimental_tab({
+    id: "side-chats",
+    context: { kind: "thread" },
+    availability: "fixed",
+    title: "Side chats",
+    icon: "SideChat",
+    layout: "flush",
+    component: SideChatsPanel,
+    useVisible: useListTabVisible,
+  });
+  app.slots.experimental_tab({
+    id: "side-chat-view",
+    context: { kind: "thread" },
+    availability: "action",
+    title: "Side chat",
+    icon: "SideChat",
+    layout: "flush",
+    component: SideChatView,
+  });
+
+  app.slots.experimental_messageMetadata({
+    id: "side-chat-chip",
+    placement: "actionRow",
+    component: MessageChip,
+  });
+
+  // "Side chats (N)" in every thread menu that has them.
+  app.slots.experimental_threadAction<FactsData>({
+    id: "open-side-chats",
+    title: "Side chats",
+    icon: "SideChat",
+    group: experimental_THREAD_ACTION_GROUPS.organize,
+    useData: useFactsData,
+    item: ({ thread, data, navigate, experimental_panel }) => {
+      const count = data.facts?.[thread.id]?.sideChatCount ?? 0;
+      if (count === 0) return null;
+      return {
+        label: `Side chats (${count})`,
+        icon: "SideChat",
+        run: () => {
+          if (!openListTab(experimental_panel)) {
+            navigate.toThread(thread.id);
+            requestOpen({ kind: "list", sourceThreadId: thread.id });
+          }
+        },
+      };
+    },
+  });
+
+  // Manage a side chat that was moved into the main thread list.
+  app.slots.experimental_threadAction<FactsData>({
+    id: "side-chat-manage",
+    title: "Side chat",
+    icon: "SideChat",
+    group: experimental_THREAD_ACTION_GROUPS.organize,
+    order: 10,
+    useData: useFactsData,
+    item: ({ thread, data, navigate }) => {
+      const facts = data.facts?.[thread.id];
+      if (facts?.isSideChat !== true || !facts.promoted) return null;
+      const sourceThreadId = facts.sourceThreadId;
+      const previousParent = thread.parentThreadId;
+      return {
+        label: "Side chat",
+        detail: "In the thread list",
+        icon: "SideChat",
+        choices: {
+          items: [
+            ...(sourceThreadId !== null
+              ? [
+                  {
+                    id: "open-source",
+                    label: "Open source thread",
+                    icon: "ArrowUpRight" as const,
+                  },
+                ]
+              : []),
+            { id: "demote", label: "Return to side panel", icon: "SideChat" as const },
+          ],
+        },
+        run: ({ value }) => {
+          if (value === "open-source" && sourceThreadId !== null) {
+            navigate.toThread(sourceThreadId);
+            return;
+          }
+          if (value === "demote") {
+            void data.rpc
+              .call("demote", { threadId: thread.id })
+              .then(() => {
+                toast.success("Returned to side chats", {
+                  action: {
+                    label: "Undo",
+                    onClick: () => {
+                      void data.rpc
+                        .call("promote", {
+                          threadId: thread.id,
+                          mode: previousParent !== null ? "child" : "root",
+                          ...(previousParent !== null
+                            ? { parentThreadId: previousParent }
+                            : {}),
+                        })
+                        .catch((cause) => toast.error(String(cause)));
+                    },
+                  },
+                });
+              })
+              .catch((cause) => toast.error(String(cause)));
+          }
+        },
+      };
+    },
+  });
+
+  app.slots.experimental_threadRowMetadata<Record<string, SideChatFacts> | undefined>({
+    id: "side-chat-badge",
+    order: 20,
+    useData: useRowFacts,
+    component: PromotedBadge,
+  });
+
   app.slots.navPanel({
-    id: "example-todos",
-    title: "Example todos",
-    icon: "ListTodo",
-    // Routed at /plugins/side-chat-keeper/example-todos; the component receives the
-    // remainder as `subPath` for deep links within the page.
-    path: "example-todos",
-    component: TodosPage,
+    id: "side-chats",
+    title: "Side chats",
+    icon: "SideChat",
+    path: "side-chats",
+    component: SideChatsPage,
+    experimental_sidebar: SideChatsSidebar,
+  });
+
+  app.slots.experimental_appOverlay({
+    id: "side-chat-open-queue",
+    component: OpenQueueOverlay,
+  });
+
+  app.commands.register({
+    id: "show-side-chats",
+    title: "Side chats: show list",
+    run: ShowSideChatsCommand,
   });
 });

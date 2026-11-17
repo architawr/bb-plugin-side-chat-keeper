@@ -8,9 +8,9 @@
   },
   "bb": {
     "name": "Side Chat Keeper",
-    "description": "A BB plugin with an example todo list.",
+    "description": "Reopen closed side chats and move them between the side panel and the thread list.",
     "branding": {
-      "icon": "ListTodo"
+      "icon": "MessagesSquare"
     },
     "server": "./server.ts",
     "app": "./app.tsx"
