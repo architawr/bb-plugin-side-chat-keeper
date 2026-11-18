@@ -86,7 +86,7 @@ export function MessageChip({ message }: ExperimentalMessageMetadataProps) {
               }
             }}
           >
-            <Icon name="List" className="size-3.5 text-muted-foreground" />
+            <Icon name="ListView" className="size-3.5 text-muted-foreground" />
             <span className="text-[13px]">All side chats of this thread</span>
           </DropdownMenu.Item>
         </DropdownMenu.Content>

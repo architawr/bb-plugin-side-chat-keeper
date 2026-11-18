@@ -30,6 +30,7 @@ import {
 import { SideChatsPanel } from "@/components/side-chats-panel";
 import { SideChatView } from "@/components/side-chat-view";
 import { MessageChip } from "@/components/message-chip";
+import { ChatDragOverlay } from "@/components/chat-drag-overlay";
 import {
   SideChatsPage,
   SideChatsSidebar,
@@ -208,6 +209,11 @@ export default definePluginApp((app) => {
   app.slots.experimental_appOverlay({
     id: "side-chat-open-queue",
     component: OpenQueueOverlay,
+  });
+
+  app.slots.experimental_appOverlay({
+    id: "side-chat-drag-ghost",
+    component: ChatDragOverlay,
   });
 
   app.commands.register({

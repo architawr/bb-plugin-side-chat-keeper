@@ -24,6 +24,8 @@ back.
 | `bb side-chat-keeper promote <chat-id> --parent <thread-id>` | Move it in under another thread of the same project. |
 | `bb side-chat-keeper promote <chat-id> --section <section-id>` | File the promoted thread in a section. |
 | `bb side-chat-keeper demote <chat-id>` | Return a promoted side chat to the side panel. |
+| `bb side-chat-keeper archive <chat-id>` | Archive a side chat; `unarchive` restores it. |
+| `bb side-chat-keeper delete <chat-id>` | Delete a side chat and its messages for good. |
 
 Add `--json` when the output drives code. Each row prints the chat id, its
 title, its state (`archived`, `in thread list`, status), and its source thread
@@ -42,6 +44,8 @@ id. JSON rows also carry `anchorMessageId` (the message the chat replies to),
    tab and the message's side-chat chip.
 4. Promotion never moves a chat to another project, and archiving the source
    thread archives its side chats. Say so when it matters.
+5. `archive` is reversible with `unarchive`; `delete` is permanent and also
+   removes the messages, so use it only when the user asked for it by name.
 
 ## Notes
 

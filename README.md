@@ -13,14 +13,18 @@ and moves them between the side panel and the main thread list.
 - **A chip beside messages** that have side chats. The chip opens a menu listing
   each chat, so a closed chat reopens in one click.
 - **Move to thread list** from any row or the chat tab: as a standalone thread,
-  as a child of the source thread, or (via drag and drop) onto a drop target
-  that appears while a row is dragged. The reverse move returns a promoted chat
-  to the side panel. Both offer Undo.
+  as a child of the source thread, or by drag and drop. Drag any row onto the
+  real thread sidebar: the row under the cursor highlights, a thread nests the
+  chat under it, a section files it there, a project makes it a root thread, and
+  dropping back on the panel returns it. Both moves offer Undo.
+- **Archive and delete** from the row and the chat header, with an Undo toast for
+  archiving and a confirmation for deleting.
 - **Thread menus** show `Side chats (N)` for a source thread, and a
   `Side chat · In the thread list` entry for a promoted chat (open its source or
   return it to the panel).
-- **Side chats page** in the left sidebar: every side chat across projects with
-  search, a project filter, and archived toggle. The rail icon carries a count.
+- **Side chats page** in the left sidebar: every side chat across projects,
+  grouped by its source thread, with search, a project filter, and archived
+  toggle.
 - **Row badge** (`SC`) on promoted side chats when row metadata is enabled.
 
 ## How it works
@@ -44,6 +48,9 @@ and moves them between the side panel and the main thread list.
 bb side-chat-keeper list [--thread <id>] [--project <id>] [--archived] [--json]
 bb side-chat-keeper promote <chat-id> [--child] [--parent <id>] [--section <id>] [--json]
 bb side-chat-keeper demote <chat-id> [--json]
+bb side-chat-keeper archive <chat-id> [--json]
+bb side-chat-keeper unarchive <chat-id> [--json]
+bb side-chat-keeper delete <chat-id> [--json]
 ```
 
 `skills/side-chats/SKILL.md` teaches agents the same commands.
@@ -52,9 +59,10 @@ bb side-chat-keeper demote <chat-id> [--json]
 
 - Side chats move only within their source project; neither the SDK nor the
   server API can change a fork's project.
-- Drag and drop moves a chat onto this plugin's own drop targets. BB's sidebar
-  rows expose no thread id to plugin DOM, so dropping directly onto a sidebar
-  row is not implemented; the row's actions menu covers the same moves.
+- The sidebar's own pointer drag is not reachable from a plugin, so a side-chat
+  drag is drawn by this plugin — but it lands on the host's own rows: the target
+  thread, section, or project is highlighted in place, and the cursor, ghost,
+  and drop meanings match the sidebar.
 - A chat whose anchor message was pruned from the source thread still lists and
   reopens; it is grouped under its quoted text instead of a message chip.
 

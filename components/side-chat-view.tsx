@@ -21,6 +21,8 @@ import {
   type SideChat,
 } from "@/lib/side-chats";
 import { PromoteMenu } from "@/components/promote-menu";
+import { DeleteChatDialog } from "@/components/delete-chat-dialog";
+import { useArchiveChat } from "@/components/side-chat-row";
 
 function ReplyingTo({ anchorText }: { anchorText: string }) {
   const trimmed = anchorText.trim();
@@ -35,8 +37,8 @@ function ReplyingTo({ anchorText }: { anchorText: string }) {
       <button
         type="button"
         onClick={() => setExpanded((value) => !value)}
-        className="max-w-full cursor-pointer rounded-md bg-muted p-1.5 text-left text-xs leading-5 text-foreground"
         title={expanded ? "Collapse" : "Show full message"}
+        className="max-w-full cursor-pointer rounded-md bg-muted p-1.5 text-left text-xs leading-5 text-foreground"
       >
         <span className={expanded ? "block break-words" : "block max-h-20 overflow-hidden break-words"}>
           <Markdown
@@ -52,6 +54,7 @@ function ReplyingTo({ anchorText }: { anchorText: string }) {
 export function SideChatView({ threadId, params }: ExperimentalThreadActionTabProps) {
   const sdk = useSdk();
   const panel = experimental_useAppPanel();
+  const archive = useArchiveChat();
   const parsed = parseChatTabParams(params);
   const { data } = useSideChats(parsed?.sourceThreadId ?? threadId);
   const listed = data?.chats.find((chat) => chat.threadId === parsed?.chatThreadId);
@@ -94,11 +97,17 @@ export function SideChatView({ threadId, params }: ExperimentalThreadActionTabPr
 
   const chat: Pick<
     SideChat,
-    "threadId" | "title" | "promoted" | "sourceThreadId" | "parentThreadId"
+    | "threadId"
+    | "title"
+    | "promoted"
+    | "archived"
+    | "sourceThreadId"
+    | "parentThreadId"
   > = listed ?? {
     threadId: parsed.chatThreadId,
     title: parsed.title,
     promoted: false,
+    archived: false,
     sourceThreadId: parsed.sourceThreadId,
     parentThreadId: null,
   };
@@ -115,22 +124,59 @@ export function SideChatView({ threadId, params }: ExperimentalThreadActionTabPr
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+      <div className="flex items-center gap-1 border-b border-border px-1.5 py-1.5">
         <button
           type="button"
           onClick={() => openListTab(panel)}
-          className="flex min-w-0 items-center gap-1.5 text-left text-sm font-semibold text-foreground hover:text-primary"
-          title="Back to the side chat list"
+          aria-label="Back to the side chat list"
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          <Icon name="ChevronLeft" className="size-4 shrink-0" />
-          <span className="truncate">{chat.title}</span>
+          <Icon name="ChevronLeft" className="size-4" />
         </button>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[13px] font-semibold text-foreground">
+              {chat.title}
+            </span>
+            {chat.promoted ? (
+              <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[10px] font-medium leading-4 text-primary ring-1 ring-inset ring-primary/25">
+                In list
+              </span>
+            ) : null}
+          </div>
+          <div className="truncate text-[11px] leading-4 text-muted-foreground">
+            {chat.promoted ? "In the thread list · drop it on the panel to bring it back" : "Lives in the side panel"}
+          </div>
+        </div>
         <PromoteMenu chat={chat}>
-          <Button size="sm" variant={chat.promoted ? "outline" : "default"}>
-            <Icon name={chat.promoted ? "Check" : "List"} className="size-3.5" />
-            {chat.promoted ? "In list" : "Move to list"}
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-7 shrink-0"
+            aria-label={chat.promoted ? "Return to the side panel" : "Move to the thread list"}
+          >
+            <Icon name={chat.promoted ? "PanelRight" : "ListView"} className="size-3.5" />
           </Button>
         </PromoteMenu>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="size-7 shrink-0"
+          aria-label={chat.archived ? "Restore side chat" : "Archive side chat"}
+          onClick={() => archive(chat)}
+        >
+          <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} className="size-3.5" />
+        </Button>
+        <DeleteChatDialog chat={chat}>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+            aria-label="Delete side chat"
+          >
+            <Icon name="Trash2" className="size-3.5" />
+          </Button>
+        </DeleteChatDialog>
       </div>
       <ThreadChat
         threadId={parsed.chatThreadId}

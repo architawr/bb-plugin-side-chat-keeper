@@ -13,14 +13,16 @@ between the side panel and the main thread list.
 - A chip beside messages that have side chats, listing every chat on that
   message.
 - **Move to thread list** as a standalone thread or as a child of the source
-  thread, by button or drag and drop, with Undo — and **Return to side panel**
-  in both directions.
-- A **Side chats** page in the sidebar with search, a project filter, archived
-  chats, and a count on the rail icon.
+  thread, by button or by dragging the chat onto the real sidebar: the thread,
+  section, or project under the cursor lights up, and dropping back on the panel
+  returns the chat. Undo everywhere.
+- **Archive, restore, and delete** with one click from a row or the chat header.
+- A **Side chats** page in the sidebar with search, a project filter, and
+  archived chats, grouped by source thread.
 - Thread menus that show how many side chats a thread has and let a promoted
   chat jump to its source or back to the panel.
-- A `bb side-chat-keeper` command and a bundled skill, so agents can list and
-  move side chats too.
+- A `bb side-chat-keeper` command and a bundled skill, so agents can list, move,
+  archive, and delete side chats too.
 
 ## How it works
 

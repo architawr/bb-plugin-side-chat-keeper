@@ -516,6 +516,37 @@ export default async function plugin(bb: BbPluginApi) {
     return chat;
   }
 
+  async function setArchived(
+    threadId: string,
+    archived: boolean,
+  ): Promise<SideChat> {
+    const fork = await requireSideChat(threadId);
+    if (archived) await bb.sdk.threads.archive({ threadId });
+    else await bb.sdk.threads.unarchive({ threadId });
+    invalidate(threadId, fork.sourceThreadId, fork.parentThreadId);
+    const chats = await listChats({
+      sourceThreadId: fork.sourceThreadId as string,
+      includeArchived: true,
+      withPreview: false,
+      resolveAnchors: true,
+    });
+    const chat = chats.find((candidate) => candidate.threadId === threadId);
+    if (chat === undefined) {
+      throw new Error(
+        archived ? "Side chat disappeared after archive" : "Side chat disappeared after unarchive",
+      );
+    }
+    return chat;
+  }
+
+  async function deleteChat(threadId: string): Promise<{ threadId: string }> {
+    const fork = await requireSideChat(threadId);
+    await bb.sdk.threads.delete({ threadId, childThreadsConfirmed: true });
+    invalidate(threadId, fork.sourceThreadId, fork.parentThreadId);
+    db.prepare("DELETE FROM anchor_cache WHERE thread_id=?").run(threadId);
+    return { threadId };
+  }
+
   bb.rpc.register(rpcContract, {
     list: async ({ threadId }) => ({
       chats: await listChats({
@@ -572,6 +603,9 @@ export default async function plugin(bb: BbPluginApi) {
     },
     promote: async (input) => ({ chat: await promote(input) }),
     demote: async ({ threadId }) => ({ chat: await demote(threadId) }),
+    archive: async ({ threadId }) => ({ chat: await setArchived(threadId, true) }),
+    unarchive: async ({ threadId }) => ({ chat: await setArchived(threadId, false) }),
+    deleteChat: async ({ threadId }) => deleteChat(threadId),
     create: async ({ sourceThreadId }) => {
       const created = await bb.sdk.plugins.callRpc({
         pluginId: CORE_PLUGIN_ID,
@@ -617,6 +651,9 @@ export default async function plugin(bb: BbPluginApi) {
     "  bb side-chat-keeper list [--thread <id>] [--project <id>] [--archived] [--json]",
     "  bb side-chat-keeper promote <thread-id> [--child] [--parent <id>] [--section <id>] [--json]",
     "  bb side-chat-keeper demote <thread-id> [--json]",
+    "  bb side-chat-keeper archive <thread-id> [--json]",
+    "  bb side-chat-keeper unarchive <thread-id> [--json]",
+    "  bb side-chat-keeper delete <thread-id> [--json]",
   ].join("\n");
   function flag(argv: string[], name: string): string | undefined {
     const index = argv.indexOf(name);
@@ -648,6 +685,21 @@ export default async function plugin(bb: BbPluginApi) {
         name: "demote",
         summary: "Return a side chat to the side panel",
         usage: "bb side-chat-keeper demote <thread-id> [--json]",
+      },
+      {
+        name: "archive",
+        summary: "Archive a side chat",
+        usage: "bb side-chat-keeper archive <thread-id> [--json]",
+      },
+      {
+        name: "unarchive",
+        summary: "Restore an archived side chat",
+        usage: "bb side-chat-keeper unarchive <thread-id> [--json]",
+      },
+      {
+        name: "delete",
+        summary: "Delete a side chat for good",
+        usage: "bb side-chat-keeper delete <thread-id> [--json]",
       },
     ],
     async run(argv) {
@@ -696,6 +748,22 @@ export default async function plugin(bb: BbPluginApi) {
           if (threadId === undefined || threadId.startsWith("--")) break;
           const chat = await demote(threadId);
           return reply(chat, `Demoted ${formatChat(chat)}`);
+        }
+        case "archive":
+        case "unarchive": {
+          const threadId = args[1];
+          if (threadId === undefined || threadId.startsWith("--")) break;
+          const chat = await setArchived(threadId, command === "archive");
+          return reply(
+            chat,
+            `${command === "archive" ? "Archived" : "Restored"} ${formatChat(chat)}`,
+          );
+        }
+        case "delete": {
+          const threadId = args[1];
+          if (threadId === undefined || threadId.startsWith("--")) break;
+          await deleteChat(threadId);
+          return reply({ threadId, deleted: true }, `Deleted ${threadId}`);
         }
       }
       return { exitCode: 1, stderr: usage };

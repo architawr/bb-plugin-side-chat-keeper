@@ -77,6 +77,21 @@ export const rpcContract = defineRpcContract({
     input: z.object({ threadId: z.string().trim().min(1) }).strict(),
     output: z.object({ chat: sideChatSchema }).strict(),
   },
+  /** Archive a side chat: it leaves the list and the thread list, kept on disk. */
+  archive: {
+    input: z.object({ threadId: z.string().trim().min(1) }).strict(),
+    output: z.object({ chat: sideChatSchema }).strict(),
+  },
+  /** Bring an archived side chat back into the list. */
+  unarchive: {
+    input: z.object({ threadId: z.string().trim().min(1) }).strict(),
+    output: z.object({ chat: sideChatSchema }).strict(),
+  },
+  /** Delete a side chat and its thread for good. */
+  deleteChat: {
+    input: z.object({ threadId: z.string().trim().min(1) }).strict(),
+    output: z.object({ threadId: z.string() }).strict(),
+  },
   /** Start a new side chat from the thread tip via the bundled plugin. */
   create: {
     input: z.object({ sourceThreadId: z.string().trim().min(1) }).strict(),

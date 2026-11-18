@@ -97,7 +97,7 @@ export function PromoteMenu({
                 className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-accent"
                 onSelect={() => void run("root")}
               >
-                <Icon name="List" className="size-4" />
+                <Icon name="ListView" className="size-4" />
                 As a standalone thread
               </DropdownMenu.Item>
               <DropdownMenu.Item
