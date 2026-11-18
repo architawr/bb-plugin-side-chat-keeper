@@ -51,6 +51,9 @@ function ReplyingTo({ anchorText }: { anchorText: string }) {
   );
 }
 
+const headerActionClass =
+  "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
 export function SideChatView({ threadId, params }: ExperimentalThreadActionTabProps) {
   const sdk = useSdk();
   const panel = experimental_useAppPanel();
@@ -166,33 +169,33 @@ export function SideChatView({ threadId, params }: ExperimentalThreadActionTabPr
           </div>
         </div>
         <PromoteMenu chat={chat}>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-7 shrink-0"
+          <button
+            type="button"
+            className={headerActionClass}
             aria-label={chat.promoted ? "Return to the side panel" : "Move to the thread list"}
+            title={chat.promoted ? "Return to the side panel" : "Move to the thread list"}
           >
             <Icon name={chat.promoted ? "PanelRight" : "ListView"} className="size-3.5" />
-          </Button>
+          </button>
         </PromoteMenu>
-        <Button
-          size="icon"
-          variant="ghost"
-          className="size-7 shrink-0"
+        <button
+          type="button"
+          className={headerActionClass}
           aria-label={chat.archived ? "Restore side chat" : "Archive side chat"}
+          title={chat.archived ? "Restore side chat" : "Archive side chat"}
           onClick={() => archive(chat)}
         >
           <Icon name={chat.archived ? "ArchiveRestore" : "Archive"} className="size-3.5" />
-        </Button>
+        </button>
         <DeleteChatDialog chat={chat}>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+          <button
+            type="button"
+            className={`${headerActionClass} hover:text-destructive`}
             aria-label="Delete side chat"
+            title="Delete side chat"
           >
             <Icon name="Trash2" className="size-3.5" />
-          </Button>
+          </button>
         </DeleteChatDialog>
       </div>
       <ThreadChat
