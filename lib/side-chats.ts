@@ -1,6 +1,7 @@
 // Shared frontend state and helpers for Side Chat Keeper.
 import {
   experimental_useAppPanel,
+  experimental_usePanelTabs,
   experimental_useRpcKeyedQuery,
   experimental_useRpcQuery,
   useBbContext,
@@ -74,6 +75,26 @@ export function parseChatTabParams(value: unknown): ChatTabParams | null {
     anchorText: typeof record.anchorText === "string" ? record.anchorText : "",
     title: typeof record.title === "string" ? record.title : "Side chat",
   };
+}
+
+/** The chat being viewed in this surface's side panel, for the list selection. */
+export function useCurrentSideChatId(): string | null {
+  const tabs = experimental_usePanelTabs();
+  const selected = tabs.tabs.find((tab) => tab.key === tabs.selectedKey);
+  if (selected?.detail.kind !== "plugin" || selected.detail.params === null) {
+    return null;
+  }
+  const params = selected.detail.params as Record<string, unknown>;
+  if (selected.detail.pluginId === CORE_PLUGIN_ID) {
+    return typeof params.threadId === "string" ? params.threadId : null;
+  }
+  if (
+    selected.detail.pluginId !== "side-chat-keeper" ||
+    selected.detail.tab.id !== CHAT_TAB_ID
+  ) {
+    return null;
+  }
+  return parseChatTabParams(params)?.chatThreadId ?? null;
 }
 
 /**

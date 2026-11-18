@@ -1,38 +1,22 @@
 // One side-chat row, shared by the thread panel, the global page, and the
 // page's sidebar. The whole row is the drag handle: press and move to carry the
 // chat onto the real thread sidebar.
-import { experimental_ThreadActionsContextMenu } from "@get-bb/plugin-sdk/app";
-import type { PluginThreadActionTarget } from "@get-bb/plugin-sdk/app";
-
-const ThreadActionsContextMenu = experimental_ThreadActionsContextMenu;
-import { useRpc } from "@get-bb/plugin-sdk/app";
+import {
+  experimental_ThreadActionsContextMenu,
+  useRpc,
+  type PluginThreadActionTarget,
+} from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import type { ReactNode } from "react";
+import type { rpcContract } from "../rpc-contract";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { relativeTime, type SideChat } from "@/lib/side-chats";
 import { beginChatDrag, useIsChatDragging } from "@/lib/chat-drag";
 import { PromoteMenu } from "@/components/promote-menu";
 import { DeleteChatDialog } from "@/components/delete-chat-dialog";
-import type { rpcContract } from "../rpc-contract";
 
-export function StatusDot({ status }: { status: string }) {
-  const busy = status === "active" || status === "starting" || status === "stopping";
-  return (
-    <span
-      aria-hidden
-      title={status}
-      className={cn(
-        "mt-1.5 size-1.5 shrink-0 rounded-full",
-        busy && "animate-pulse bg-primary",
-        status === "error" && "bg-destructive",
-        status === "pending" && "bg-muted-foreground",
-        (status === "idle" || (!busy && status !== "error" && status !== "pending")) &&
-          "bg-muted-foreground/40",
-      )}
-    />
-  );
-}
+const ThreadActionsContextMenu = experimental_ThreadActionsContextMenu;
 
 function toActionTarget(chat: SideChat): PluginThreadActionTarget {
   return {
@@ -74,7 +58,7 @@ function RowAction({
         onAct?.();
       }}
       className={cn(
-        "flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+        "flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
         className,
       )}
     >
@@ -110,25 +94,56 @@ export function useArchiveChat() {
   };
 }
 
+function ChatGlyph({ chat }: { chat: SideChat }) {
+  const busy = statusIsBusy(chat.status);
+  if (busy || chat.status === "error") {
+    return (
+      <span
+        aria-hidden
+        title={chat.status}
+        className="mt-[7px] flex size-3.5 items-center justify-center"
+      >
+        <span
+          className={
+            chat.status === "error"
+              ? "size-1.5 rounded-full bg-destructive"
+              : "size-1.5 animate-pulse rounded-full bg-primary"
+          }
+        />
+      </span>
+    );
+  }
+  return (
+    <Icon
+      name={chat.archived ? "Archive" : "SideChat"}
+      className="mt-[7px] size-3.5 shrink-0 text-muted-foreground/65"
+    />
+  );
+}
+
+function statusIsBusy(status: string): boolean {
+  return status === "active" || status === "starting" || status === "stopping";
+}
+
 export function SideChatRow({
   chat,
   onOpen,
   showSource = false,
   compact = false,
+  active = false,
 }: {
   chat: SideChat;
   onOpen: (chat: SideChat) => void;
   showSource?: boolean;
   compact?: boolean;
+  active?: boolean;
 }) {
   const archive = useArchiveChat();
   const dragging = useIsChatDragging(chat.threadId);
   const meta =
     showSource && chat.sourceTitle !== null
       ? chat.sourceTitle
-      : compact
-        ? ""
-        : (chat.preview ?? "").replace(/\s+/g, " ").trim();
+      : (chat.preview ?? "").replace(/\s+/g, " ").trim();
 
   const row = (
     <div
@@ -136,37 +151,43 @@ export function SideChatRow({
       data-sck-source-id={chat.sourceThreadId}
       onPointerDown={(event) => beginChatDrag(event, chat)}
       className={cn(
-        "group relative flex w-full touch-pan-y items-start rounded-lg py-1.5 pl-2 pr-2 transition-colors hover:bg-accent/70",
-        chat.archived && "opacity-70",
-        dragging && "opacity-40",
+        "group relative flex w-full touch-pan-y items-start rounded-lg py-1.5 pl-2 pr-2 transition-colors hover:bg-accent/60",
+        active && "bg-primary/5 hover:bg-primary/10 ring-1 ring-inset ring-primary/15",
+        chat.archived && "opacity-75",
+        dragging && "opacity-35",
       )}
     >
       <button
         type="button"
         onClick={() => onOpen(chat)}
-        className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`Open ${chat.title}`}
+        aria-current={active ? "true" : undefined}
+        className="flex min-w-0 flex-1 items-start gap-1.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <StatusDot status={chat.status} />
+        <ChatGlyph chat={chat} />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-[13px] font-medium leading-5 text-foreground">
+            <span
+              title={chat.title}
+              className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-foreground"
+            >
               {chat.title}
             </span>
             {chat.promoted ? (
-              <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[10px] font-medium leading-4 text-primary ring-1 ring-inset ring-primary/25">
+              <span className="shrink-0 text-[10px] font-medium leading-4 text-primary">
                 In list
               </span>
             ) : null}
+            <time className="shrink-0 tabular-nums text-[10px] leading-5 text-muted-foreground/70">
+              {relativeTime(chat.updatedAt)}
+            </time>
           </span>
           {!compact ? (
-            <span className="mt-0.5 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
-              {meta !== "" ? (
-                <>
-                  <span className="truncate">{meta}</span>
-                  <span aria-hidden>·</span>
-                </>
-              ) : null}
-              <span className="shrink-0">{relativeTime(chat.updatedAt)}</span>
+            <span
+              className="mt-px block truncate text-[11px] leading-4 text-muted-foreground"
+              title={meta || undefined}
+            >
+              {meta || "No messages yet"}
             </span>
           ) : null}
         </span>
@@ -175,7 +196,7 @@ export function SideChatRow({
         data-sck-drag-ignore=""
         onClick={(event) => event.stopPropagation()}
         className={cn(
-          "absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-background/90 px-0.5 py-0.5 shadow-sm ring-1 ring-border/60 backdrop-blur transition-opacity",
+          "absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-lg bg-popover/95 px-0.5 py-0.5 shadow-sm ring-1 ring-border/60 backdrop-blur transition-opacity",
           chat.archived
             ? "opacity-100"
             : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",

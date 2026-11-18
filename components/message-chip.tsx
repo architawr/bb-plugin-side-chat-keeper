@@ -39,7 +39,7 @@ export function MessageChip({ message }: ExperimentalMessageMetadataProps) {
           type="button"
           title={`${chats.length} side chat${chats.length === 1 ? "" : "s"} on this message`}
           aria-label={`${chats.length} side chat${chats.length === 1 ? "" : "s"} on this message`}
-          className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] leading-4 text-primary hover:bg-primary/20 data-[state=open]:bg-primary/20"
+          className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/35 px-1.5 py-px text-[11px] leading-4 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-foreground data-[state=open]:border-primary/40 data-[state=open]:text-primary"
         >
           <Icon name="SideChat" className="size-3" />
           {chats.length}
@@ -49,11 +49,14 @@ export function MessageChip({ message }: ExperimentalMessageMetadataProps) {
         <DropdownMenu.Content
           sideOffset={6}
           align="start"
-          className="z-50 min-w-64 max-w-80 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
+          className="z-50 max-h-96 min-w-64 max-w-80 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
         >
-          <DropdownMenu.Label className="flex items-start gap-1.5 px-2 py-1.5 text-[11px] leading-4 text-muted-foreground">
-            <Icon name="CornerDownRight" className="mt-0.5 size-3 shrink-0" />
-            <span className="line-clamp-2">
+          <DropdownMenu.Label className="border-b border-border/60 px-2 pb-2 pt-1.5">
+            <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/70">
+              <Icon name="CornerDownRight" className="size-3 shrink-0" />
+              Replies to this message
+            </span>
+            <span className="mt-1 line-clamp-2 text-[11px] leading-4 text-muted-foreground">
               {chats[0].anchorText.trim() !== ""
                 ? chats[0].anchorText
                 : "Side chats from the thread tip"}

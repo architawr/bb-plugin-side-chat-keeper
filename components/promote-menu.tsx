@@ -109,9 +109,6 @@ export function PromoteMenu({
               </DropdownMenu.Item>
             </>
           )}
-          <DropdownMenu.Label className="mt-1 border-t border-border px-2 pb-1 pt-1.5 text-[11px] leading-4 text-muted-foreground">
-            Stays linked to its source: archiving the source archives this chat.
-          </DropdownMenu.Label>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

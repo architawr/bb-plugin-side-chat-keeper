@@ -27,26 +27,47 @@ import { useArchiveChat } from "@/components/side-chat-row";
 function ReplyingTo({ anchorText }: { anchorText: string }) {
   const trimmed = anchorText.trim();
   const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const measureRef = useCallback((node: HTMLDivElement | null) => {
+    if (node !== null) setOverflows(node.scrollHeight > node.clientHeight + 1);
+  }, []);
   if (trimmed === "") return null;
   return (
-    <div className="mx-1 mb-2 flex flex-col items-start gap-1">
-      <span className="text-xs leading-none text-muted-foreground">
-        <Icon name="CornerDownRight" className="mr-1 inline-block size-3 align-middle" />
-        Replying to
-      </span>
-      <button
-        type="button"
-        onClick={() => setExpanded((value) => !value)}
-        title={expanded ? "Collapse" : "Show full message"}
-        className="max-w-full cursor-pointer rounded-md bg-muted p-1.5 text-left text-xs leading-5 text-foreground"
-      >
-        <span className={expanded ? "block break-words" : "block max-h-20 overflow-hidden break-words"}>
+    <div className="mx-1 mb-3 rounded-xl border border-border/60 bg-muted/20 px-2 py-2">
+      <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+        <Icon name="CornerDownRight" className="size-3" />
+        Replying to this message
+      </div>
+      <div className="relative mt-1">
+        <div
+          ref={measureRef}
+          className={
+            expanded
+              ? "break-words"
+              : "max-h-20 overflow-hidden break-words"
+          }
+          style={
+            overflows && !expanded
+              ? { maskImage: "linear-gradient(to bottom, black calc(100% - 1.5rem), transparent)" }
+              : undefined
+          }
+        >
           <Markdown
             content={trimmed}
-            className="text-xs leading-5 [&_blockquote]:my-1 [&_h1]:mb-1 [&_h1]:mt-0 [&_h1]:text-sm [&_h2]:mb-1 [&_h2]:mt-0 [&_h2]:text-sm [&_h3]:mb-1 [&_h3]:mt-0 [&_h3]:text-xs [&_li]:mb-0 [&_ol]:mb-1 [&_p]:mb-1 [&_ul]:mb-1"
+            className="text-xs leading-5 text-foreground [&_blockquote]:my-1 [&_h1]:mb-1 [&_h1]:mt-0 [&_h1]:text-sm [&_h2]:mb-1 [&_h2]:mt-0 [&_h2]:text-sm [&_h3]:mb-1 [&_h3]:mt-0 [&_h3]:text-xs [&_li]:mb-0 [&_ol]:mb-1 [&_p]:mb-1 [&_ul]:mb-1"
           />
-        </span>
-      </button>
+        </div>
+      </div>
+      {overflows ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="mt-1 flex items-center gap-0.5 rounded text-[11px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <Icon name={expanded ? "ChevronsUp" : "ChevronsDown"} className="size-3" />
+          {expanded ? "Show less" : "Show full message"}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -149,23 +170,21 @@ export function SideChatView({ threadId, params }: ExperimentalThreadActionTabPr
           <Icon name="ChevronLeft" className="size-4" />
         </button>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-[13px] font-semibold text-foreground">
-              {chat.title}
-            </span>
+          <div className="truncate text-[13px] font-semibold text-foreground" title={chat.title}>
+            {chat.title}
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+            <span>Side chat</span>
             {chat.promoted ? (
-              <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[10px] font-medium leading-4 text-primary ring-1 ring-inset ring-primary/25">
+              <span className="rounded-full bg-primary/10 px-1.5 text-[10px] font-medium leading-4 text-primary">
                 In list
               </span>
             ) : null}
             {chat.archived ? (
-              <span className="shrink-0 rounded-full bg-muted px-1.5 text-[10px] font-medium leading-4 text-muted-foreground">
+              <span className="rounded-full bg-muted px-1.5 text-[10px] font-medium leading-4 text-muted-foreground">
                 Archived
               </span>
             ) : null}
-          </div>
-          <div className="truncate text-[11px] leading-4 text-muted-foreground">
-            {chat.promoted ? "In the thread list · drop it on the panel to bring it back" : "Lives in the side panel"}
           </div>
         </div>
         <PromoteMenu chat={chat}>
