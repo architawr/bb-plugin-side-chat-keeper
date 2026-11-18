@@ -201,13 +201,25 @@ export default async function plugin(bb: BbPluginApi) {
   async function matchAnchorMessage(
     sourceThreadId: string,
     anchorText: string,
-  ): Promise<{ id: string; messageSeq: number; createdAt: number } | null> {
-    const needle = anchorText.trim();
-    if (needle === "") return null;
+  ): Promise<{
+    id: string;
+    messageSeq: number;
+    createdAt: number;
+    text: string;
+  } | null> {
+    const raw = anchorText.trim();
+    const truncated = /(?:…|\.\.\.)$/.test(raw);
+    const needle = truncated ? raw.replace(/(?:…|\.\.\.)$/, "").trim() : raw;
+    // A fragment cut from a title is short; only trust a long one.
+    if (needle.length < (truncated ? 20 : 1)) return null;
     let beforeAnchorId: string | undefined;
     let beforeAnchorSeq: string | undefined;
-    let substringMatch: { id: string; messageSeq: number; createdAt: number } | null =
-      null;
+    let substringMatch: {
+      id: string;
+      messageSeq: number;
+      createdAt: number;
+      text: string;
+    } | null = null;
     for (let page = 0; page < ANCHOR_TIMELINE_MAX_PAGES; page++) {
       const timeline = await bb.sdk.threads.timeline({
         threadId: sourceThreadId,
@@ -227,6 +239,7 @@ export default async function plugin(bb: BbPluginApi) {
           id: row.id,
           messageSeq: typeof row.messageSeq === "number" ? row.messageSeq : 0,
           createdAt: typeof row.createdAt === "number" ? row.createdAt : 0,
+          text: row.text,
         };
         if (text === needle) return found;
         if (substringMatch === null && text.includes(needle)) substringMatch = found;
@@ -239,22 +252,37 @@ export default async function plugin(bb: BbPluginApi) {
     return substringMatch;
   }
 
+  /**
+   * Old forks recorded the quote only in their title, truncated to `…`:
+   * "Replying to this earlier message in the conversation: <first line>…".
+   */
+  function titleQuote(title: string | null): string | null {
+    const text = title?.trim() ?? "";
+    const marker = "Replying to this earlier message in the conversation:";
+    if (!text.startsWith(marker)) return null;
+    const quote = text.slice(marker.length).trim();
+    return quote === "" ? null : quote;
+  }
+
   /** Resolve (and cache) the anchor of one fork. */
   async function resolveAnchor(
     forkId: string,
     sourceThreadId: string,
     deep: boolean,
+    titleFallback: string | null,
   ): Promise<AnchorRow> {
     const cached = readAnchor(forkId);
     const now = Date.now();
     if (cached !== undefined) {
+      // An empty anchor is a completed search too: retry it rarely, not never.
       const ttl =
-        cached.anchor_message_id === null && cached.anchor_text !== ""
+        cached.anchor_message_id === null
           ? ANCHOR_MISS_RETRY_AFTER_MS
           : ANCHOR_RETRY_AFTER_MS;
-      if (cached.anchor_text === "" || now - cached.resolved_at < ttl) return cached;
+      if (now - cached.resolved_at < ttl) return cached;
     }
     let anchorText = "";
+    let fromTitle = false;
     let failed = false;
     try {
       anchorText = (await readAnchorText(forkId)) ?? "";
@@ -267,7 +295,22 @@ export default async function plugin(bb: BbPluginApi) {
       );
       if (cached !== undefined) return cached;
     }
-    let match: { id: string; messageSeq: number; createdAt: number } | null = null;
+    // Forks from before the seed was recorded keep the quote only in the
+    // title, cut short with an ellipsis. It still names the chat and can
+    // locate the message by prefix.
+    if (anchorText === "") {
+      const quote = titleQuote(titleFallback);
+      if (quote !== null) {
+        anchorText = quote;
+        fromTitle = true;
+      }
+    }
+    let match: {
+      id: string;
+      messageSeq: number;
+      createdAt: number;
+      text: string;
+    } | null = null;
     let searched = false;
     if (deep && anchorText !== "") {
       try {
@@ -283,7 +326,10 @@ export default async function plugin(bb: BbPluginApi) {
       }
     }
     const row: AnchorRow = {
-      anchor_text: anchorText,
+      // A quote recovered from a title is a truncation; the matched message
+      // holds the whole text, which reads better in titles and chips.
+      anchor_text:
+        fromTitle && match !== null ? match.text.trim() : anchorText,
       anchor_message_id: match?.id ?? null,
       anchor_message_seq: match?.messageSeq ?? null,
       anchor_created_at: match?.createdAt ?? null,
@@ -329,6 +375,7 @@ export default async function plugin(bb: BbPluginApi) {
       fork.id,
       fork.sourceThreadId as string,
       args.resolveAnchors,
+      fork.title ?? fork.titleFallback ?? null,
     );
     let preview: string | null = null;
     if (args.withPreview) {
