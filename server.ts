@@ -573,9 +573,10 @@ export default async function plugin(bb: BbPluginApi) {
         limit: 200,
       });
       const byId = new Map(threads.map((thread) => [thread.id, thread]));
-      // Live side chats per source thread, one paged pass over all forks.
+      // Side chats per source thread, archived included: the thread keeps its
+      // panel tab while an archived chat can still be restored from it.
       const counts = new Map<string, number>();
-      const allForks = await listForks({ includeArchived: false });
+      const allForks = await listForks({ includeArchived: true });
       for (const fork of allForks) {
         const source = fork.sourceThreadId as string;
         counts.set(source, (counts.get(source) ?? 0) + 1);

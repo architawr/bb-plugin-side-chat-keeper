@@ -56,7 +56,7 @@ export function SideChatView({ threadId, params }: ExperimentalThreadActionTabPr
   const panel = experimental_useAppPanel();
   const archive = useArchiveChat();
   const parsed = parseChatTabParams(params);
-  const { data } = useSideChats(parsed?.sourceThreadId ?? threadId);
+  const { data, isFetching } = useSideChats(parsed?.sourceThreadId ?? threadId);
   const listed = data?.chats.find((chat) => chat.threadId === parsed?.chatThreadId);
 
   const sendToMain = useCallback(
@@ -88,6 +88,18 @@ export function SideChatView({ threadId, params }: ExperimentalThreadActionTabPr
       <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground">
         <Icon name="SideChat" className="size-5" />
         Pick a side chat from the list.
+        <Button size="sm" variant="outline" onClick={() => openListTab(panel)}>
+          Open list
+        </Button>
+      </div>
+    );
+  }
+
+  if (data !== undefined && !isFetching && listed === undefined) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground">
+        <Icon name="Trash2" className="size-5" />
+        This side chat is no longer available.
         <Button size="sm" variant="outline" onClick={() => openListTab(panel)}>
           Open list
         </Button>
@@ -141,6 +153,11 @@ export function SideChatView({ threadId, params }: ExperimentalThreadActionTabPr
             {chat.promoted ? (
               <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[10px] font-medium leading-4 text-primary ring-1 ring-inset ring-primary/25">
                 In list
+              </span>
+            ) : null}
+            {chat.archived ? (
+              <span className="shrink-0 rounded-full bg-muted px-1.5 text-[10px] font-medium leading-4 text-muted-foreground">
+                Archived
               </span>
             ) : null}
           </div>
