@@ -132,49 +132,47 @@ export function SideChatRow({
 
   const row = (
     <div
-      role="button"
-      tabIndex={0}
       data-sck-chat-id={chat.threadId}
       data-sck-source-id={chat.sourceThreadId}
       onPointerDown={(event) => beginChatDrag(event, chat)}
-      onClick={() => onOpen(chat)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onOpen(chat);
-        }
-      }}
       className={cn(
-        "group/row group relative flex w-full cursor-pointer touch-pan-y items-start gap-2 rounded-lg py-1.5 pl-2 pr-1.5 text-left outline-none transition-colors hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring",
+        "group relative flex w-full touch-pan-y items-start rounded-lg py-1.5 pl-2 pr-2 transition-colors hover:bg-accent/70",
         chat.archived && "opacity-70",
         dragging && "opacity-40",
       )}
     >
-      <StatusDot status={chat.status} />
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-[13px] font-medium leading-5 text-foreground">
-            {chat.title}
+      <button
+        type="button"
+        onClick={() => onOpen(chat)}
+        className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <StatusDot status={chat.status} />
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-[13px] font-medium leading-5 text-foreground">
+              {chat.title}
+            </span>
+            {chat.promoted ? (
+              <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[10px] font-medium leading-4 text-primary ring-1 ring-inset ring-primary/25">
+                In list
+              </span>
+            ) : null}
           </span>
-          {chat.promoted ? (
-            <span className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[10px] font-medium leading-4 text-primary ring-1 ring-inset ring-primary/25">
-              In list
+          {!compact ? (
+            <span className="mt-0.5 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
+              {meta !== "" ? (
+                <>
+                  <span className="truncate">{meta}</span>
+                  <span aria-hidden>·</span>
+                </>
+              ) : null}
+              <span className="shrink-0">{relativeTime(chat.updatedAt)}</span>
             </span>
           ) : null}
         </span>
-        {!compact ? (
-          <span className="mt-0.5 flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
-            {meta !== "" ? (
-              <>
-                <span className="truncate">{meta}</span>
-                <span aria-hidden>·</span>
-              </>
-            ) : null}
-            <span className="shrink-0">{relativeTime(chat.updatedAt)}</span>
-          </span>
-        ) : null}
-      </span>
+      </button>
       <span
+        data-sck-drag-ignore=""
         onClick={(event) => event.stopPropagation()}
         className={cn(
           "absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-background/90 px-0.5 py-0.5 shadow-sm ring-1 ring-border/60 backdrop-blur transition-opacity",

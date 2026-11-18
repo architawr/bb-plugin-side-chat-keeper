@@ -8,7 +8,7 @@
   },
   "bb": {
     "name": "Side Chat Keeper",
-    "description": "Reopen closed side chats and move them between the side panel and the thread list.",
+    "description": "Reopen, move, archive, and delete side chats without losing them.",
     "branding": {
       "icon": "MessagesSquare"
     },

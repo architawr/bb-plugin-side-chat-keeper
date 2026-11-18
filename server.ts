@@ -670,7 +670,7 @@ export default async function plugin(bb: BbPluginApi) {
   }
   bb.cli.register({
     name: "side-chat-keeper",
-    summary: "List side chats and move them between the side panel and the thread list",
+    summary: "List, move, archive, and delete side chats",
     commands: [
       {
         name: "list",

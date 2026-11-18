@@ -163,10 +163,16 @@ function autoScroll(y: number) {
   else if (y > rect.bottom - margin) content.scrollBy({ top: 16 });
 }
 
+const labelCache = new WeakMap<HTMLElement, string>();
+
 function labelOf(element: HTMLElement): string {
+  const cached = labelCache.get(element);
+  if (cached !== undefined) return cached;
   const text = (element.innerText ?? "").split("\n").find((line) => line.trim() !== "");
   const label = (text ?? "").trim();
-  return label.length > 48 ? `${label.slice(0, 45).trimEnd()}…` : label;
+  const value = label.length > 48 ? `${label.slice(0, 45).trimEnd()}…` : label;
+  labelCache.set(element, value);
+  return value;
 }
 
 function sectionTarget(
@@ -268,10 +274,8 @@ export function beginChatDrag(
 ): void {
   if (event.button !== 0 || event.pointerType === "touch") return;
   const target = event.target;
-  if (
-    target instanceof Element &&
-    target.closest("button, [role='menuitem'], input, textarea, select, a") !== null
-  ) {
+  // Buttons that open menus or confirm a delete keep their own gesture.
+  if (target instanceof Element && target.closest("[data-sck-drag-ignore]") !== null) {
     return;
   }
   const startX = event.clientX;
@@ -328,6 +332,15 @@ export function beginChatDrag(
     delete document.body.dataset.sckDragging;
     document.body.removeAttribute("data-sck-drag-invalid");
     setState(null);
+    if (wasActive) {
+      // A short drag that ends back on the row must not also open the chat.
+      const swallow = (clickEvent: MouseEvent) => {
+        clickEvent.stopPropagation();
+        clickEvent.preventDefault();
+      };
+      window.addEventListener("click", swallow, true);
+      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+    }
     if (drop && wasActive && current?.target != null && current.valid) {
       dropHandler?.(current.chat, current.target);
     }
