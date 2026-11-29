@@ -20,10 +20,13 @@ const REPLY_SEED_PREFIX =
 const LIST_PAGE_SIZE = 100;
 const LIST_MAX_THREADS = 500;
 const PREVIEW_MAX_CHATS = 20;
+const PREVIEW_CONCURRENCY = 4;
 const ANCHOR_TIMELINE_MAX_PAGES = 12;
-/** A failed read retries soon; a completed search that found nothing does not. */
-const ANCHOR_RETRY_AFTER_MS = 5 * 60 * 1000;
+/** A completed search that found nothing retries rarely; a matched anchor never expires. */
 const ANCHOR_MISS_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+/** Safety TTL for the event-invalidated fork-count index used by `facts`. */
+const FORK_COUNTS_TTL_MS = 60 * 1000;
+const SHALLOW_CACHE_MAX = 1000;
 
 interface AnchorRow {
   anchor_text: string;
@@ -64,23 +67,25 @@ export default async function plugin(bb: BbPluginApi) {
        resolved_at INTEGER NOT NULL
      );`,
   ]);
+  const selectAnchorStmt = db.prepare(
+    "SELECT anchor_text, anchor_message_id, anchor_message_seq, anchor_created_at, resolved_at FROM anchor_cache WHERE thread_id=?",
+  );
+  const upsertAnchorStmt = db.prepare(
+    `INSERT INTO anchor_cache (thread_id, anchor_text, anchor_message_id, anchor_message_seq, anchor_created_at, resolved_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(thread_id) DO UPDATE SET
+       anchor_text=excluded.anchor_text,
+       anchor_message_id=excluded.anchor_message_id,
+       anchor_message_seq=excluded.anchor_message_seq,
+       anchor_created_at=excluded.anchor_created_at,
+       resolved_at=excluded.resolved_at`,
+  );
+  const deleteAnchorStmt = db.prepare("DELETE FROM anchor_cache WHERE thread_id=?");
+
   const readAnchor = (threadId: string): AnchorRow | undefined =>
-    db
-      .prepare(
-        "SELECT anchor_text, anchor_message_id, anchor_message_seq, anchor_created_at, resolved_at FROM anchor_cache WHERE thread_id=?",
-      )
-      .get(threadId) as AnchorRow | undefined;
+    selectAnchorStmt.get(threadId) as AnchorRow | undefined;
   const writeAnchor = (threadId: string, row: AnchorRow) => {
-    db.prepare(
-      `INSERT INTO anchor_cache (thread_id, anchor_text, anchor_message_id, anchor_message_seq, anchor_created_at, resolved_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(thread_id) DO UPDATE SET
-         anchor_text=excluded.anchor_text,
-         anchor_message_id=excluded.anchor_message_id,
-         anchor_message_seq=excluded.anchor_message_seq,
-         anchor_created_at=excluded.anchor_created_at,
-         resolved_at=excluded.resolved_at`,
-    ).run(
+    upsertAnchorStmt.run(
       threadId,
       row.anchor_text,
       row.anchor_message_id,
@@ -90,7 +95,54 @@ export default async function plugin(bb: BbPluginApi) {
     );
   };
 
+  /** In-memory cache of seed text from shallow passes (`listAll`) to avoid repeated events.list and DB writes. */
+  const shallowAnchors = new Map<string, AnchorRow>();
+  const rememberShallow = (threadId: string, row: AnchorRow) => {
+    shallowAnchors.delete(threadId);
+    shallowAnchors.set(threadId, row);
+    if (shallowAnchors.size > SHALLOW_CACHE_MAX) {
+      const oldest = shallowAnchors.keys().next().value;
+      if (oldest !== undefined) shallowAnchors.delete(oldest);
+    }
+  };
+
+  /** Cached side-chat count per source thread for `facts`, invalidated by lifecycle events. */
+  let forkCountsCache: { at: number; counts: Map<string, number> } | null = null;
+  let forkCountsInFlight: Promise<Map<string, number>> | null = null;
+  let forkCountsGeneration = 0;
+
+  function invalidateForkCounts() {
+    forkCountsGeneration++;
+    forkCountsCache = null;
+  }
+
+  async function getForkCounts(): Promise<Map<string, number>> {
+    if (forkCountsCache !== null && Date.now() - forkCountsCache.at < FORK_COUNTS_TTL_MS) {
+      return forkCountsCache.counts;
+    }
+    if (forkCountsInFlight !== null) return forkCountsInFlight;
+    const gen = forkCountsGeneration;
+    const run = listForks({ includeArchived: true })
+      .then((allForks) => {
+        const counts = new Map<string, number>();
+        for (const fork of allForks) {
+          const source = fork.sourceThreadId as string;
+          counts.set(source, (counts.get(source) ?? 0) + 1);
+        }
+        if (forkCountsGeneration === gen) {
+          forkCountsCache = { at: Date.now(), counts };
+        }
+        return counts;
+      })
+      .finally(() => {
+        if (forkCountsInFlight === run) forkCountsInFlight = null;
+      });
+    forkCountsInFlight = run;
+    return run;
+  }
+
   function invalidate(...threadIds: (string | null | undefined)[]) {
+    invalidateForkCounts();
     const tags = new Set<string>(["sc-all"]);
     for (const id of threadIds) if (id) tags.add(`sc:${id}`);
     bb.rpc.experimental_invalidate([...tags]);
@@ -193,6 +245,53 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
+  interface CachedTimeline {
+    pages: ConversationRowLike[][];
+    nextCursor: { anchorId: string; anchorSeq: string } | null;
+    exhausted: boolean;
+  }
+
+  /**
+   * Lazily fetch timeline pages for a source thread and share them across
+   * multiple forks resolved in the same request, so N forks do not scan the
+   * same 12 timeline pages N times.
+   */
+  async function getTimelinePage(
+    sourceThreadId: string,
+    pageIndex: number,
+    cache: Map<string, CachedTimeline>,
+  ): Promise<ConversationRowLike[] | null> {
+    let entry = cache.get(sourceThreadId);
+    if (entry === undefined) {
+      entry = { pages: [], nextCursor: null, exhausted: false };
+      cache.set(sourceThreadId, entry);
+    }
+    while (entry.pages.length <= pageIndex && !entry.exhausted) {
+      const cursor = entry.nextCursor;
+      const timeline = await bb.sdk.threads.timeline({
+        threadId: sourceThreadId,
+        includeNestedRows: "true",
+        ...(cursor !== null
+          ? { beforeAnchorId: cursor.anchorId, beforeAnchorSeq: cursor.anchorSeq }
+          : {}),
+      });
+      const rows: ConversationRowLike[] = [];
+      collectConversationRows(timeline.rows as ConversationRowLike[], rows);
+      entry.pages.push(rows);
+      const older = timeline.timelinePage.olderCursor;
+      if (older === null) {
+        entry.nextCursor = null;
+        entry.exhausted = true;
+      } else {
+        entry.nextCursor = {
+          anchorId: older.anchorId,
+          anchorSeq: String(older.anchorSeq),
+        };
+      }
+    }
+    return entry.pages[pageIndex] ?? null;
+  }
+
   /**
    * Match the anchor text against the source thread's conversation rows,
    * newest page first. Exact text wins; a selection anchor matches as a
@@ -201,6 +300,7 @@ export default async function plugin(bb: BbPluginApi) {
   async function matchAnchorMessage(
     sourceThreadId: string,
     anchorText: string,
+    timelineCache: Map<string, CachedTimeline>,
   ): Promise<{
     id: string;
     messageSeq: number;
@@ -212,8 +312,6 @@ export default async function plugin(bb: BbPluginApi) {
     const needle = truncated ? raw.replace(/(?:…|\.\.\.)$/, "").trim() : raw;
     // A fragment cut from a title is short; only trust a long one.
     if (needle.length < (truncated ? 20 : 1)) return null;
-    let beforeAnchorId: string | undefined;
-    let beforeAnchorSeq: string | undefined;
     let substringMatch: {
       id: string;
       messageSeq: number;
@@ -221,15 +319,8 @@ export default async function plugin(bb: BbPluginApi) {
       text: string;
     } | null = null;
     for (let page = 0; page < ANCHOR_TIMELINE_MAX_PAGES; page++) {
-      const timeline = await bb.sdk.threads.timeline({
-        threadId: sourceThreadId,
-        includeNestedRows: "true",
-        ...(beforeAnchorId !== undefined && beforeAnchorSeq !== undefined
-          ? { beforeAnchorId, beforeAnchorSeq }
-          : {}),
-      });
-      const rows: ConversationRowLike[] = [];
-      collectConversationRows(timeline.rows as ConversationRowLike[], rows);
+      const rows = await getTimelinePage(sourceThreadId, page, timelineCache);
+      if (rows === null) break;
       // Rows arrive oldest-first inside a page; scan backwards for the newest match.
       for (let i = rows.length - 1; i >= 0; i--) {
         const row = rows[i];
@@ -244,10 +335,6 @@ export default async function plugin(bb: BbPluginApi) {
         if (text === needle) return found;
         if (substringMatch === null && text.includes(needle)) substringMatch = found;
       }
-      const older = timeline.timelinePage.olderCursor;
-      if (older === null) break;
-      beforeAnchorId = older.anchorId;
-      beforeAnchorSeq = String(older.anchorSeq);
     }
     return substringMatch;
   }
@@ -270,16 +357,21 @@ export default async function plugin(bb: BbPluginApi) {
     sourceThreadId: string,
     deep: boolean,
     titleFallback: string | null,
+    timelineCache: Map<string, CachedTimeline>,
   ): Promise<AnchorRow> {
     const cached = readAnchor(forkId);
     const now = Date.now();
     if (cached !== undefined) {
+      // A matched anchor is immutable (a fork's seed message never changes);
+      // never re-scan the source thread timeline for it.
+      if (cached.anchor_message_id !== null) return cached;
+      if (!deep && cached.anchor_text !== "") return cached;
       // An empty anchor is a completed search too: retry it rarely, not never.
-      const ttl =
-        cached.anchor_message_id === null
-          ? ANCHOR_MISS_RETRY_AFTER_MS
-          : ANCHOR_RETRY_AFTER_MS;
-      if (now - cached.resolved_at < ttl) return cached;
+      if (now - cached.resolved_at < ANCHOR_MISS_RETRY_AFTER_MS) return cached;
+    }
+    if (!deep) {
+      const shallow = shallowAnchors.get(forkId);
+      if (shallow !== undefined) return shallow;
     }
     let anchorText = "";
     let fromTitle = false;
@@ -314,7 +406,7 @@ export default async function plugin(bb: BbPluginApi) {
     let searched = false;
     if (deep && anchorText !== "") {
       try {
-        match = await matchAnchorMessage(sourceThreadId, anchorText);
+        match = await matchAnchorMessage(sourceThreadId, anchorText, timelineCache);
         searched = match === null;
       } catch (error) {
         failed = true;
@@ -338,8 +430,13 @@ export default async function plugin(bb: BbPluginApi) {
     // Cache successful matches and completed searches (including a miss) so a
     // miss is not retried on every panel open. A failed read or search writes
     // nothing, so the next call tries again. A shallow pass (the global list)
-    // only reads the seed for display; the thread panel anchors deeply.
-    if (match !== null || (deep && searched && !failed)) writeAnchor(forkId, row);
+    // keeps its seed text in memory so repeated opens do not re-fetch events.
+    if (match !== null || (deep && searched && !failed)) {
+      writeAnchor(forkId, row);
+      shallowAnchors.delete(forkId);
+    } else if (!deep && !failed) {
+      rememberShallow(forkId, row);
+    }
     return row;
   }
 
@@ -363,12 +460,31 @@ export default async function plugin(bb: BbPluginApi) {
     return "Side chat";
   }
 
+  async function mapLimit<T, R>(
+    items: readonly T[],
+    limit: number,
+    fn: (item: T, index: number) => Promise<R>,
+  ): Promise<R[]> {
+    const out = new Array<R>(items.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length) {
+        const index = next++;
+        out[index] = await fn(items[index] as T, index);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return out;
+  }
+
   async function toSideChat(
     fork: Awaited<ReturnType<typeof listForks>>[number],
     args: {
       withPreview: boolean;
       resolveAnchors: boolean;
       sourceTitles: Map<string, string>;
+      timelineCache: Map<string, CachedTimeline>;
+      previews?: Map<string, string | null>;
     },
   ): Promise<SideChat> {
     const anchor = await resolveAnchor(
@@ -376,9 +492,12 @@ export default async function plugin(bb: BbPluginApi) {
       fork.sourceThreadId as string,
       args.resolveAnchors,
       fork.title ?? fork.titleFallback ?? null,
+      args.timelineCache,
     );
     let preview: string | null = null;
-    if (args.withPreview) {
+    if (args.previews !== undefined) {
+      preview = args.previews.get(fork.id) ?? null;
+    } else if (args.withPreview) {
       try {
         const output = await bb.sdk.threads.output({ threadId: fork.id });
         preview = output.output;
@@ -407,6 +526,40 @@ export default async function plugin(bb: BbPluginApi) {
     };
   }
 
+  async function loadSingleSideChat(threadId: string): Promise<SideChat | null> {
+    const thread = await bb.sdk.threads.get({ threadId });
+    if (!isSideChatFork(thread) || thread.sourceThreadId === null) return null;
+    const sourceTitles = new Map<string, string>();
+    try {
+      const source = await bb.sdk.threads.get({ threadId: thread.sourceThreadId });
+      sourceTitles.set(source.id, source.title ?? source.titleFallback ?? source.id);
+    } catch {
+      /* source thread may have been deleted */
+    }
+    return toSideChat(
+      {
+        id: thread.id,
+        title: thread.title,
+        titleFallback: thread.titleFallback,
+        sourceThreadId: thread.sourceThreadId,
+        projectId: thread.projectId,
+        createdAt: thread.createdAt,
+        updatedAt: thread.updatedAt,
+        status: thread.status,
+        archivedAt: thread.archivedAt,
+        visibility: thread.visibility,
+        parentThreadId: thread.parentThreadId,
+        sectionId: thread.sectionId,
+      },
+      {
+        withPreview: false,
+        resolveAnchors: true,
+        sourceTitles,
+        timelineCache: new Map(),
+      },
+    );
+  }
+
   async function listChats(args: {
     sourceThreadId?: string;
     projectId?: string | null;
@@ -428,7 +581,19 @@ export default async function plugin(bb: BbPluginApi) {
         sourceTitles.set(thread.id, thread.title ?? thread.titleFallback ?? thread.id);
       }
     }
-    const previewBudget = args.withPreview ? PREVIEW_MAX_CHATS : 0;
+    const previewBudget = args.withPreview ? Math.min(PREVIEW_MAX_CHATS, forks.length) : 0;
+    const previews = new Map<string, string | null>();
+    if (previewBudget > 0) {
+      await mapLimit(forks.slice(0, previewBudget), PREVIEW_CONCURRENCY, async (fork) => {
+        try {
+          const output = await bb.sdk.threads.output({ threadId: fork.id });
+          previews.set(fork.id, output.output);
+        } catch {
+          previews.set(fork.id, null);
+        }
+      });
+    }
+    const timelineCache = new Map<string, CachedTimeline>();
     const chats: SideChat[] = [];
     for (let i = 0; i < forks.length; i++) {
       chats.push(
@@ -436,6 +601,8 @@ export default async function plugin(bb: BbPluginApi) {
           withPreview: i < previewBudget,
           resolveAnchors: args.resolveAnchors,
           sourceTitles,
+          timelineCache,
+          previews,
         }),
       );
     }
@@ -486,14 +653,8 @@ export default async function plugin(bb: BbPluginApi) {
       ...(input.sectionId !== undefined ? { sectionId: input.sectionId } : {}),
     });
     invalidate(input.threadId, fork.sourceThreadId, parentThreadId);
-    const chats = await listChats({
-      sourceThreadId: fork.sourceThreadId as string,
-      includeArchived: true,
-      withPreview: false,
-      resolveAnchors: true,
-    });
-    const chat = chats.find((candidate) => candidate.threadId === input.threadId);
-    if (chat === undefined) throw new Error("Side chat disappeared after promote");
+    const chat = await loadSingleSideChat(input.threadId);
+    if (chat === null) throw new Error("Side chat disappeared after promote");
     return chat;
   }
 
@@ -505,14 +666,8 @@ export default async function plugin(bb: BbPluginApi) {
       parentThreadId: null,
     });
     invalidate(threadId, fork.sourceThreadId, fork.parentThreadId);
-    const chats = await listChats({
-      sourceThreadId: fork.sourceThreadId as string,
-      includeArchived: true,
-      withPreview: false,
-      resolveAnchors: true,
-    });
-    const chat = chats.find((candidate) => candidate.threadId === threadId);
-    if (chat === undefined) throw new Error("Side chat disappeared after demote");
+    const chat = await loadSingleSideChat(threadId);
+    if (chat === null) throw new Error("Side chat disappeared after demote");
     return chat;
   }
 
@@ -524,14 +679,8 @@ export default async function plugin(bb: BbPluginApi) {
     if (archived) await bb.sdk.threads.archive({ threadId });
     else await bb.sdk.threads.unarchive({ threadId });
     invalidate(threadId, fork.sourceThreadId, fork.parentThreadId);
-    const chats = await listChats({
-      sourceThreadId: fork.sourceThreadId as string,
-      includeArchived: true,
-      withPreview: false,
-      resolveAnchors: true,
-    });
-    const chat = chats.find((candidate) => candidate.threadId === threadId);
-    if (chat === undefined) {
+    const chat = await loadSingleSideChat(threadId);
+    if (chat === null) {
       throw new Error(
         archived ? "Side chat disappeared after archive" : "Side chat disappeared after unarchive",
       );
@@ -543,7 +692,8 @@ export default async function plugin(bb: BbPluginApi) {
     const fork = await requireSideChat(threadId);
     await bb.sdk.threads.delete({ threadId, childThreadsConfirmed: true });
     invalidate(threadId, fork.sourceThreadId, fork.parentThreadId);
-    db.prepare("DELETE FROM anchor_cache WHERE thread_id=?").run(threadId);
+    deleteAnchorStmt.run(threadId);
+    shallowAnchors.delete(threadId);
     return { threadId };
   }
 
@@ -567,20 +717,25 @@ export default async function plugin(bb: BbPluginApi) {
     facts: async ({ keys }) => {
       const result: Record<string, SideChatFacts> = {};
       if (keys.length === 0) return result;
-      const threads = await bb.sdk.threads.list({
-        threadIds: keys,
-        includeHidden: true,
-        limit: 200,
-      });
+      const uniqueKeys = [...new Set(keys)];
+      const [threads, counts] = await Promise.all([
+        (async () => {
+          const loaded: Awaited<ReturnType<typeof bb.sdk.threads.list>> = [];
+          for (let i = 0; i < uniqueKeys.length; i += 200) {
+            const page = await bb.sdk.threads.list({
+              threadIds: uniqueKeys.slice(i, i + 200),
+              includeHidden: true,
+              limit: 200,
+            });
+            loaded.push(...page);
+          }
+          return loaded;
+        })(),
+        // Side chats per source thread, archived included: the thread keeps its
+        // panel tab while an archived chat can still be restored from it.
+        getForkCounts(),
+      ]);
       const byId = new Map(threads.map((thread) => [thread.id, thread]));
-      // Side chats per source thread, archived included: the thread keeps its
-      // panel tab while an archived chat can still be restored from it.
-      const counts = new Map<string, number>();
-      const allForks = await listForks({ includeArchived: true });
-      for (const fork of allForks) {
-        const source = fork.sourceThreadId as string;
-        counts.set(source, (counts.get(source) ?? 0) + 1);
-      }
       for (const key of keys) {
         const thread = byId.get(key);
         if (thread === undefined) {
@@ -633,7 +788,8 @@ export default async function plugin(bb: BbPluginApi) {
         invalidate(thread.id);
       }
       if (event === "thread.deleted" && isSideChatFork(thread)) {
-        db.prepare("DELETE FROM anchor_cache WHERE thread_id=?").run(thread.id);
+        deleteAnchorStmt.run(thread.id);
+        shallowAnchors.delete(thread.id);
       }
     });
   }
